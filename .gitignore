@@ -1,0 +1,86 @@
+# ==============================================================================
+# LOCAL REMOVE.BG - GITIGNORE RULES
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. AI Models & Large Weight Binaries (>100MB, cannot push to GitHub)
+# ------------------------------------------------------------------------------
+backend/models/*.onnx
+backend/models/*.bin
+backend/models/*.xml
+backend/models/**/*.onnx
+backend/models/**/*.bin
+backend/models/**/*.xml
+backend/models/model_cache/
+backend/models/**/*.blob
+backend/models/**/*.cl_cache
+*.onnx
+*.blob
+
+# ------------------------------------------------------------------------------
+# 2. Local User Storage, Generated Photos, and Thumbnails
+# ------------------------------------------------------------------------------
+storage/outputs/*
+!storage/outputs/.gitkeep
+storage/thumbs/*
+!storage/thumbs/.gitkeep
+storage/*.png
+storage/*.webp
+storage/*.jpg
+storage/*.jpeg
+
+# ------------------------------------------------------------------------------
+# 3. Local SQLite Database & Audit Logs
+# ------------------------------------------------------------------------------
+data/*.db
+data/*.db-journal
+data/*.sqlite
+data/*.sqlite3
+!data/.gitkeep
+
+# ------------------------------------------------------------------------------
+# 4. Python Runtime & Testing Caches
+# ------------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+build/
+*.egg-info/
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+
+# ------------------------------------------------------------------------------
+# 5. Node.js & Frontend Build Outputs
+# ------------------------------------------------------------------------------
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/.vite/
+frontend/*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ------------------------------------------------------------------------------
+# 6. Operating System & Editor Files
+# ------------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
