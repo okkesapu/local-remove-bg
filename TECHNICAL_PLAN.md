@@ -558,3 +558,87 @@ Untuk memastikan repositori dapat di-push ke GitHub atau remote repository tanpa
 | **Port 7860 atau 5173 bentrok (*Address already in use*)** | Ada instance lama yang masih berjalan di latar belakang | Buka PowerShell dan matikan proses uvicorn/node: `Stop-Process -Name python, node -Force` lalu jalankan kembali `start_local_remove_bg.bat`. |
 | **Download model lambat atau terputus** | Koneksi internet tidak stabil saat mengunduh ONNX (176 MB) dari HuggingFace | Jalankan ulang `python backend/scripts/download_model.py`. Skrip mendukung resume dan verifikasi integritas ukuran berkas. |
 | **Kuas hapus terasa memotong baju** | Kuas bebas (*freehand*) mengenai baju tanpa toleransi warna | Aktifkan **Kuas Pintar (Hotkey `S`)** dan turunkan slider **Toleransi Warna** ke `15% - 20%`. |
+
+---
+
+## 13. Arsitektur E-Commerce Catalog Studio (Marketplace & Desty Ready)
+
+### 13.1 Latar Belakang & Kebutuhan Bisnis
+Modul **E-Commerce Catalog Studio** dikembangkan sebagai solusi *all-in-one* lokal untuk memotong ketergantungan pada Canva saat membuat foto katalog produk e-commerce:
+1. **Sourcing Cepat**: Memasukkan foto kemasan dan foto produk loose langsung dari Google Gambar atau supplier via clipboard (`Ctrl+V`) atau URL tanpa perlu menyimpan berkas ke folder Download.
+2. **Kombinasi Duo Otomatis**: Memadukan Kemasan (*Box/Pouch/Botol*) dan Loose (*Isi Produk*) ke dalam kanvas persegi standar marketplace dalam hitungan detik.
+3. **Ekspor Multi-Saluran**: Memproduksi paket foto yang memenuhi syarat SEO dan algoritma pencarian Shopee, Tokopedia, Lazada, TikTok Shop, serta integrasi impor massal Desty Omnichannel.
+
+### 13.2 Karakteristik & Parameter Teknis Studio
+- **Resolusi Kanvas Terkunci**: **1200 × 1200 px** (High-DPI Master Canvas, menjamin ketajaman optimal di seluruh aplikasi mobile marketplace).
+- **Mode Latar Belakang**:
+  - *Putih Bersih (`#FFFFFF`)*: Standar wajib foto utama marketplace.
+  - *Custom Background Tema*: Mendukung upload gambar tema pengguna (jalanan, luar angkasa, interior) serta preset SVG bawaan.
+  - *Slider Transparansi (0% – 100%)*: Mengatur kepekatan latar belakang di atas alas putih agar produk utama tetap highlight.
+  - *Slider Blur (0 – 30px)*: Efek bokeh depth-of-field alami layaknya kamera studio DSLR.
+- **Realistic Ground Shadow Engine**: Algoritma bayangan kontak oval bertingkat (*multi-stop radial gradient*) di bawah alas produk dengan kontrol kepekatan (*opacity*) dan kelembutan (*blur*).
+- **Safe Zone Guide Overlay**: Garis batas aman 8% padding (96px) serta simulasi area badge diskon / Star Seller di pojok kiri atas dan logo Bebas Ongkir di pojok kanan bawah.
+- **Ekspor Format**: JPEG (~92% quality, <400 KB), PNG Transparan murni, dan WebP, dengan penamaan otomatis berbasis SKU (`${SKU}_01_cover_duo`, `${SKU}_02_kemasan_detail`, `${SKU}_03_loose_detail`) serta paket unduhan ZIP katalog instan via JSZip.
+
+---
+
+## 14. Spesifikasi & Rencana Pengembangan: Frame Preset & Auto-Crop Engine
+
+Berdasarkan kebutuhan operasional pembuatan katalog, sistem studio ditingkatkan dengan 6 modul lanjutan:
+
+### 14.1 Modul 1: Perbaikan Logika Tombol Proses Hapus Latar Belakang
+- **Akar Masalah**: Pengecekan `file.type === 'image/png'` secara keliru menandai gambar PNG berlatar putih sebagai *"sudah terproses"*, sehingga state `processedUrl` terisi otomatis dan menyembunyikan tombol *"Hapus BG"* saat gambar 2 diunggah.
+- **Solusi**:
+  - Hapus penandaan otomatis `isAlreadyPng` sebagai hasil potongan. Seluruh gambar yang baru diunggah masuk ke status `raw` kecuali jika pengguna secara eksplisit memilih *"Gunakan sebagai PNG Transparan"*.
+  - Sediakan tombol proses independen untuk setiap slot: **[⚡ Hapus BG Gambar 1]** dan **[⚡ Hapus BG Gambar 2]**, serta tombol master **[⚡ Proses Keduanya Sekaligus]** yang selalu terlihat jika terdapat minimal satu gambar yang belum dipotong.
+
+### 14.2 Modul 2: Tombol Reset / Clear Image per Slot
+- Tambahkan tombol aksi **Clear Image (`X` / Trash)** pada kartu Slot 1 (Kemasan) dan Slot 2 (Loose).
+- Mengosongkan state berkas, URL blob, elemen gambar memori, dan mengembalikan slot ke status awal tanpa mengganggu slot lainnya.
+
+### 14.3 Modul 3: Seleksi Interaktif Dua Arah (Two-Way Selection)
+- **Seleksi dari Kartu**: Klik pada kartu Slot 1 atau Slot 2 akan mengaktifkan objek tersebut di kanvas (ditandai dengan border aktif dan fokus kontrol slider).
+- **Seleksi dari Kanvas**: Klik langsung pada area bounding box produk di dalam kanvas 1200x1200px akan otomatis mengaktifkan objek tersebut dan menyorot kartu slot terkait di panel samping.
+- Indikator visual jelas berupa garis putus-putus biru (*accent bounding ring*) pada objek yang sedang aktif di kanvas.
+
+### 14.4 Modul 4: Auto-Crop Bounding Box Produk (Trim Transparent Borders)
+- **Latar Belakang**: Output model AI seringkali memiliki margin transparan kosong yang lebar jika subjek aslinya berukuran kecil di tengah foto. Hal ini menyebabkan bounding box tidak akurat dan produk sulit disejajarkan.
+- **Algoritma Auto-Trim**:
+  1. Buat off-screen canvas berukuran gambar hasil potongan.
+  2. Ekstrak data piksel RGBA menggunakan `getImageData(0, 0, width, height)`.
+  3. Pindai saluran Alpha ($A > 10$):
+     $$\text{minX} = \min(x), \quad \text{maxX} = \max(x), \quad \text{minY} = \min(y), \quad \text{maxY} = \max(y)$$
+  4. Ekstrak sub-kanvas terpotong ketat (*tight bounding box*) $[\text{minX}, \text{minY}, \text{width}_{\text{tight}}, \text{height}_{\text{tight}}]$.
+  5. Seluruh kalkulasi skala, bingkai, dan bayangan menggunakan dimensi bersih produk tanpa piksel transparan kosong.
+
+### 14.5 Modul 5: Sistem Frame Container & Penyimpanan Template Kustom
+- **Konsep Frame Container**: Kanvas 1200x1200px memiliki 2 wadah bingkai dinamis:
+  - **Frame 1 (Wadah Gambar 1 / Kemasan)**: $\{x, y, \text{width}, \text{height}\}$
+  - **Frame 2 (Wadah Gambar 2 / Loose)**: $\{x, y, \text{width}, \text{height}\}$
+- **Fitur Preset & Template**:
+  - Tombol **"Simpan sebagai Template Baru"**: Pengguna dapat mengatur posisi dan ukuran Frame 1 dan Frame 2 sesuai gaya toko mereka, lalu menyimpannya dengan nama khusus (contoh: *"Template Botol + Pouch"*, *"Template Sepatu + Kotak"*, *"Template Kosmetik Duo"*).
+  - Data template disimpan secara permanen di `localStorage`.
+  - Dropdown **"Pilih Template / Preset"**: Sekali klik, posisi dan dimensi Frame 1 dan Frame 2 langsung berganti secara presisi.
+
+### 14.6 Modul 6: Penyesuaian Zoom In/Out & Posisi di dalam Frame
+- Gambar 1 dan Gambar 2 otomatis ditempatkan di tengah (*centered*) di dalam Frame masing-masing.
+- **Kontrol Zoom In / Zoom Out**: Slider zoom (10% – 300%) untuk menyesuaikan proporsi produk agar pas di dalam bingkai tanpa merusak aspect ratio asli.
+- **Pan / Offset**: Pengguna dapat menggeser posisi produk relatif terhadap batas frame.
+- **Opsi Clipping Frame**: Toggle batas potong rapi (*overflow hidden* opsional) atau *overflow visible* dengan panduan visual.
+
+---
+
+## 15. Dual-Mode Browser Engine (Vercel Deployment) & Studio Workspace Parity
+
+### 15.1 Arsitektur Dual-Mode (Opsi A — Zero Server di Vercel)
+- **Mengapa tidak memakai Serverless Python Vercel:** Paket `openvino` + `opencv-python-headless` + model `rmbg-1.4` melebihi batas bundle 250 MB serverless Vercel dan tidak memiliki Intel NPU.
+- **Solusi Dual-Mode (`frontend/src/engine/browserRemoveBg.ts`):**
+  - Saat frontend berjalan lokal bersama FastAPI (`/api/v1/system/hardware` merespons dalam 1200ms), inference tetap memakai **Local Intel NPU** (`/api/v1/remove-bg`).
+  - Saat di-deploy ke **Vercel** (backend lokal tidak tersedia), aplikasi otomatis beralih ke **Browser AI (`@imgly/background-removal` — WebGPU / WASM)** yang berjalan 100% di browser pengguna (biaya server \$0, privasi foto tetap terjaga).
+- **Konfigurasi Vercel (`frontend/vercel.json`):** Mengaktifkan header `Cross-Origin-Opener-Policy: same-origin` dan `Cross-Origin-Embedder-Policy: require-corp` agar multi-threaded WASM/WebGPU berjalan optimal, dengan root directory diarahkan ke `frontend/`.
+
+### 15.2 Studio Workspace UX (`frontend/src/components/StudioWorkspace.tsx`)
+- **Left Studio Sidebar**: Default minimize (`w-14`) dengan tombol cepat `Normal | Erase | Restore`; saat expand (`w-72`) menampilkan `Settings` (collapsible, default minimize: `Background Mode`, `Refine Edges`, `Mask Threshold`, `Clean Inner Cutouts` default `false`, `Output Format`) dan `Touch-Up Mode` di bawahnya.
+- **Auto-Process & Symmetrical Split-Stage**: Drop/upload/paste langsung di kotak **Original** memicu proses otomatis tanpa tombol manual; kanvas **Original** dan **Result** sejajar 1:1.
+- **Interactive Canvas & Touch-Up**: 3 mode eksplisit (`Normal` | `Erase` | `Restore`), checkbox `Magic (Auto)` dengan *flood-fill* berbasis toleransi warna + *click ripple*, kursor lingkaran bulat dinamis sesuai `Brush Size`, `Undo` (`Ctrl+Z`), `Reset`, animasi *scanning sweep*, serta klik kanan **Copy Image** (`navigator.clipboard.write`) & **Download**.
+

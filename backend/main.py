@@ -1,16 +1,21 @@
 """
 FastAPI Application for Local Remove.bg Engine.
 """
+import hmac
 import io
+import ipaddress
 import os
+import socket
 import uuid
-from typing import Optional, List
+from typing import Optional
+from urllib.parse import urlparse
 from fastapi import FastAPI, UploadFile, File, Form, Query, HTTPException
 from fastapi.responses import Response, FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
+import httpx
 from backend.engine.npu_engine import get_engine
 from backend.database import (
     init_db,
@@ -35,15 +40,62 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# CORS configuration
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+MAX_FETCH_BYTES = 15 * 1024 * 1024
+ALLOWED_IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp"}
+
+# CORS configuration — restrict to known local origins
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:7860",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["X-Inference-Device", "X-Inference-Time-Ms", "X-Total-Process-Time-Ms"]
 )
+
+
+def _read_expected_password() -> str:
+    val = os.environ.get("APP_ACCESS_PASSWORD", "").strip()
+    if val:
+        return val
+    env_path = os.path.join(BASE_DIR, ".env")
+    if os.path.isfile(env_path):
+        try:
+            with open(env_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line.startswith("APP_ACCESS_PASSWORD="):
+                        return line.split("=", 1)[1].strip().strip("\"'")
+        except OSError:
+            pass
+    return "123456"
+
+
+def _validate_public_http_url(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise HTTPException(status_code=400, detail="Only valid http/https URLs are allowed")
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, None)
+    except socket.gaierror as err:
+        raise HTTPException(status_code=400, detail="Could not resolve hostname") from err
+    for info in infos:
+        ip_str = info[4][0]
+        ip_obj = ipaddress.ip_address(ip_str)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            raise HTTPException(status_code=403, detail="Access to private or local addresses is blocked")
 
 # Mount static files for generated outputs and thumbnails
 app.mount("/uploads/outputs", StaticFiles(directory=OUTPUTS_DIR), name="outputs")
@@ -59,6 +111,16 @@ def on_startup():
 def get_hardware_status():
     engine = get_engine()
     return engine.get_hardware_info()
+
+@app.post("/api/v1/auth/login")
+async def login_endpoint(payload: dict):
+    password = str(payload.get("password", "")).strip()
+    if not password:
+        raise HTTPException(status_code=400, detail="Password is required")
+    expected = _read_expected_password()
+    if not hmac.compare_digest(password.encode("utf-8"), expected.encode("utf-8")):
+        raise HTTPException(status_code=401, detail="Invalid access password")
+    return {"ok": True}
 
 @app.post("/api/v1/remove-bg")
 async def remove_background_endpoint(
@@ -76,7 +138,11 @@ async def remove_background_endpoint(
     Remove background for a single uploaded image.
     """
     try:
+        if file.content_type and file.content_type not in ALLOWED_IMAGE_MIMES:
+            raise HTTPException(status_code=400, detail="Unsupported image type (PNG, JPG, WEBP only)")
         content = await file.read()
+        if len(content) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Image exceeds 20 MB limit")
         image = Image.open(io.BytesIO(content))
         orig_w, orig_h = image.size
         orig_bytes = len(content)
@@ -148,8 +214,11 @@ async def remove_background_endpoint(
                 "X-Thumb-Url": f"/uploads/thumbs/{thumb_filename}"
             }
         )
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"[remove-bg] processing error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to process image")
 
 @app.get("/api/v1/history")
 def get_history(
@@ -166,6 +235,39 @@ def delete_history_item(record_id: str):
     if not success:
         raise HTTPException(status_code=404, detail="Record not found")
     return {"status": "success", "deleted_id": record_id}
+
+@app.post("/api/v1/fetch-image-url")
+async def fetch_image_from_url(payload: dict):
+    """
+    Fetch an image from an external URL and return it with appropriate content-type.
+    Avoids browser CORS restrictions when fetching Google Images or supplier catalog photos.
+    """
+    url = str(payload.get("url", "")).strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="URL is required")
+    _validate_public_http_url(url)
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    }
+    try:
+        async with httpx.AsyncClient(headers=headers, follow_redirects=False, timeout=15.0) as client:
+            resp = await client.get(url)
+            if resp.status_code != 200:
+                raise HTTPException(status_code=400, detail=f"Failed to fetch image: HTTP {resp.status_code}")
+            if len(resp.content) > MAX_FETCH_BYTES:
+                raise HTTPException(status_code=413, detail="Remote image exceeds 15 MB limit")
+
+            content_type = resp.headers.get("content-type", "")
+            if not content_type.startswith("image/"):
+                raise HTTPException(status_code=400, detail="Remote URL did not return an image")
+
+            return Response(content=resp.content, media_type=content_type.split(";")[0].strip())
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[fetch-image-url] error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to fetch remote image")
 
 @app.delete("/api/v1/history")
 def clear_history():

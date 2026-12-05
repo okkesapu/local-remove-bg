@@ -1,4 +1,5 @@
 export type DeviceType = 'NPU' | 'GPU' | 'CPU';
+export type AppTab = 'quick_bg' | 'ecommerce_studio';
 
 export interface HardwareInfo {
   available_devices: DeviceType[];
